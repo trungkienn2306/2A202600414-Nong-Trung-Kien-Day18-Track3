@@ -1,0 +1,14 @@
+{
+  "pipeline_build": {
+    "chunking_s": 0.0,
+    "indexing_s": 6.06,
+    "reranker_load_s": 0.2
+  },
+  "per_query_avg": {
+    "search_s": 0.2764,
+    "rerank_s": 0.483,
+    "llm_generate_s": 1.6532,
+    "total_query_s": 2.4126
+  },
+  "ragas_eval_s": 187.09
+}

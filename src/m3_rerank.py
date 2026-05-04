@@ -1,10 +1,10 @@
-"""Module 3: Reranking — Cross-encoder top-20 → top-3 + latency benchmark."""
+"""Module 3: Reranking — OpenAI embedding cosine similarity top-20 -> top-3 + latency benchmark."""
 
 import os, sys, time
 from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from config import RERANK_TOP_K
+from config import RERANK_TOP_K, EMBEDDING_MODEL, OPENAI_API_KEY
 
 
 @dataclass
@@ -16,65 +16,79 @@ class RerankResult:
     rank: int
 
 
+def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Compute cosine similarity between two vectors."""
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = sum(x * x for x in a) ** 0.5
+    norm_b = sum(x * x for x in b) ** 0.5
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
 class CrossEncoderReranker:
-    def __init__(self, model_name: str = "BAAI/bge-reranker-v2-m3"):
-        self.model_name = model_name
-        self._model = None
+    """Reranker using OpenAI embeddings cosine similarity (query vs document)."""
 
-    def _load_model(self):
-        if self._model is None:
-            # TODO: Load cross-encoder model
-            # Option A: from FlagEmbedding import FlagReranker
-            #           self._model = FlagReranker(self.model_name, use_fp16=True)
-            # Option B: from sentence_transformers import CrossEncoder
-            #           self._model = CrossEncoder(self.model_name)
-            pass
-        return self._model
+    def __init__(self) -> None:
+        from openai import OpenAI
+        self._openai = OpenAI(api_key=OPENAI_API_KEY)
 
-    def rerank(self, query: str, documents: list[dict], top_k: int = RERANK_TOP_K) -> list[RerankResult]:
-        """Rerank documents: top-20 → top-k."""
-        # TODO: Implement reranking
-        # 1. model = self._load_model()
-        # 2. pairs = [(query, doc["text"]) for doc in documents]
-        # 3. scores = model.compute_score(pairs)  # FlagReranker
-        #    OR scores = model.predict(pairs)      # CrossEncoder
-        # 4. Combine: [(score, doc) for score, doc in zip(scores, documents)]
-        # 5. Sort by score descending
-        # 6. Return top_k RerankResult(text=..., original_score=doc["score"],
-        #                              rerank_score=score, metadata=doc["metadata"], rank=i)
-        return []
-
-
-class FlashrankReranker:
-    """Lightweight alternative (<5ms). Optional."""
-    def __init__(self):
-        self._model = None
+    def _embed(self, texts: list[str]) -> list[list[float]]:
+        response = self._openai.embeddings.create(
+            model=EMBEDDING_MODEL,
+            input=texts,
+        )
+        return [item.embedding for item in response.data]
 
     def rerank(self, query: str, documents: list[dict], top_k: int = RERANK_TOP_K) -> list[RerankResult]:
-        # TODO (optional): from flashrank import Ranker, RerankRequest
-        # model = Ranker(); passages = [{"text": d["text"]} for d in documents]
-        # results = model.rerank(RerankRequest(query=query, passages=passages))
-        return []
+        """Rerank documents by cosine similarity between query and document embeddings."""
+        if not documents:
+            return []
+
+        texts = [doc["text"] for doc in documents]
+        all_texts = [query] + texts
+        embeddings = self._embed(all_texts)
+        query_emb = embeddings[0]
+        doc_embs = embeddings[1:]
+
+        scores = [_cosine_similarity(query_emb, doc_emb) for doc_emb in doc_embs]
+
+        scored = sorted(zip(scores, documents), key=lambda x: x[0], reverse=True)
+
+        return [
+            RerankResult(
+                text=doc["text"],
+                original_score=doc.get("score", 0.0),
+                rerank_score=float(score),
+                metadata=doc.get("metadata", {}),
+                rank=i,
+            )
+            for i, (score, doc) in enumerate(scored[:top_k])
+        ]
 
 
 def benchmark_reranker(reranker, query: str, documents: list[dict], n_runs: int = 5) -> dict:
     """Benchmark latency over n_runs."""
-    # TODO: Implement benchmark
-    # 1. times = []
-    # 2. for _ in range(n_runs):
-    #      start = time.perf_counter()
-    #      reranker.rerank(query, documents)
-    #      times.append((time.perf_counter() - start) * 1000)  # ms
-    # 3. return {"avg_ms": mean(times), "min_ms": min(times), "max_ms": max(times)}
-    return {"avg_ms": 0, "min_ms": 0, "max_ms": 0}
+    times: list[float] = []
+    for _ in range(n_runs):
+        start = time.perf_counter()
+        reranker.rerank(query, documents)
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        times.append(elapsed_ms)
+
+    return {
+        "avg_ms": round(sum(times) / len(times), 2),
+        "min_ms": round(min(times), 2),
+        "max_ms": round(max(times), 2),
+    }
 
 
 if __name__ == "__main__":
-    query = "Nhân viên được nghỉ phép bao nhiêu ngày?"
+    query = "Nguoi nop thue phai nop thue trong bao nhieu ngay?"
     docs = [
-        {"text": "Nhân viên được nghỉ 12 ngày/năm.", "score": 0.8, "metadata": {}},
-        {"text": "Mật khẩu thay đổi mỗi 90 ngày.", "score": 0.7, "metadata": {}},
-        {"text": "Thời gian thử việc là 60 ngày.", "score": 0.75, "metadata": {}},
+        {"text": "Thoi han nop thue la 30 ngay ke tu ngay nhan thong bao.", "score": 0.8, "metadata": {}},
+        {"text": "Mat khau thay doi moi 90 ngay.", "score": 0.7, "metadata": {}},
+        {"text": "Chu the du lieu co quyen xoa du lieu ca nhan.", "score": 0.75, "metadata": {}},
     ]
     reranker = CrossEncoderReranker()
     for r in reranker.rerank(query, docs):

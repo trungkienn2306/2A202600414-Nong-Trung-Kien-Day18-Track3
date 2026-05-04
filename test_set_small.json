@@ -1,0 +1,26 @@
+[
+  {
+    "question": "Nghị định 13/2023/NĐ-CP có hiệu lực từ ngày nào?",
+    "ground_truth": "Nghị định 13/2023/NĐ-CP có hiệu lực thi hành từ ngày 01 tháng 7 năm 2023."
+  },
+  {
+    "question": "Sự im lặng hoặc không phản hồi của chủ thể dữ liệu có được coi là sự đồng ý không?",
+    "ground_truth": "Không. Theo khoản 6 Điều 11 Nghị định 13/2023, sự im lặng hoặc không phản hồi của chủ thể dữ liệu không được coi là sự đồng ý."
+  },
+  {
+    "question": "Trong trường hợp tranh chấp về sự đồng ý, trách nhiệm chứng minh thuộc về ai?",
+    "ground_truth": "Trong trường hợp có tranh chấp, trách nhiệm chứng minh sự đồng ý của chủ thể dữ liệu thuộc về Bên Kiểm soát dữ liệu cá nhân, Bên Kiểm soát và xử lý dữ liệu cá nhân."
+  },
+  {
+    "question": "Nghị định 13/2023 quy định bao nhiêu hành vi bị nghiêm cấm trong xử lý dữ liệu cá nhân?",
+    "ground_truth": "Nghị định 13/2023 quy định 5 hành vi bị nghiêm cấm."
+  },
+  {
+    "question": "Thuế GTGT còn được khấu trừ kỳ trước chuyển sang ([22]) là bao nhiêu đồng?",
+    "ground_truth": "Thuế GTGT còn được khấu trừ kỳ trước chuyển sang [22] là 77.377.803 đồng."
+  },
+  {
+    "question": "Thuế GTGT còn phải nộp trong kỳ ([40]) là bao nhiêu đồng?",
+    "ground_truth": "Thuế GTGT còn phải nộp trong kỳ [40] là 52.133.830 đồng."
+  }
+]

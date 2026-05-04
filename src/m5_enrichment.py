@@ -1,12 +1,12 @@
 """
 Module 5: Enrichment Pipeline
 ==============================
-Làm giàu chunks TRƯỚC khi embed: Summarize, HyQA, Contextual Prepend, Auto Metadata.
+Enrich chunks BEFORE embedding: Summarize, HyQA, Contextual Prepend, Auto Metadata.
 
 Test: pytest tests/test_m5.py
 """
 
-import os, sys
+import os, sys, json as json_mod
 from dataclasses import dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -15,7 +15,7 @@ from config import OPENAI_API_KEY
 
 @dataclass
 class EnrichedChunk:
-    """Chunk đã được làm giàu."""
+    """Chunk after enrichment."""
     original_text: str
     enriched_text: str
     summary: str
@@ -24,38 +24,46 @@ class EnrichedChunk:
     method: str  # "contextual", "summary", "hyqa", "full"
 
 
+def _get_openai_client():
+    """Return OpenAI client if API key is available, else None."""
+    if not OPENAI_API_KEY:
+        return None
+    from openai import OpenAI
+    return OpenAI(api_key=OPENAI_API_KEY)
+
+
 # ─── Technique 1: Chunk Summarization ────────────────────
 
 
 def summarize_chunk(text: str) -> str:
     """
-    Tạo summary ngắn cho chunk.
-    Embed summary thay vì (hoặc cùng với) raw chunk → giảm noise.
+    Create a short summary for a chunk.
+    Uses OpenAI if available, else extractive fallback.
 
     Args:
         text: Raw chunk text.
 
     Returns:
-        Summary string (2-3 câu).
+        Summary string (2-3 sentences).
     """
-    # TODO: Implement chunk summarization
-    # Option A (với OpenAI):
-    #   from openai import OpenAI
-    #   client = OpenAI()
-    #   resp = client.chat.completions.create(
-    #       model="gpt-4o-mini",
-    #       messages=[
-    #           {"role": "system", "content": "Tóm tắt đoạn văn sau trong 2-3 câu ngắn gọn bằng tiếng Việt."},
-    #           {"role": "user", "content": text},
-    #       ],
-    #       max_tokens=150,
-    #   )
-    #   return resp.choices[0].message.content.strip()
-    #
-    # Option B (không cần API — extractive):
-    #   sentences = text.split(". ")
-    #   return ". ".join(sentences[:2]) + "."  # Lấy 2 câu đầu
-    return ""
+    client = _get_openai_client()
+    if client:
+        try:
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": "Tóm tắt đoạn văn sau trong 2-3 câu ngắn gọn bằng tiếng Việt."},
+                    {"role": "user", "content": text},
+                ],
+                max_tokens=150,
+                temperature=0,
+            )
+            return resp.choices[0].message.content.strip()
+        except Exception:
+            pass
+
+    sentences = text.split(". ")
+    return ". ".join(sentences[:2]).rstrip(".") + "."
 
 
 # ─── Technique 2: Hypothesis Question-Answer (HyQA) ─────
@@ -63,33 +71,34 @@ def summarize_chunk(text: str) -> str:
 
 def generate_hypothesis_questions(text: str, n_questions: int = 3) -> list[str]:
     """
-    Generate câu hỏi mà chunk có thể trả lời.
-    Index cả questions lẫn chunk → query match tốt hơn (bridge vocabulary gap).
+    Generate questions that the chunk can answer.
+    Index questions alongside chunk to bridge vocabulary gap.
 
     Args:
         text: Raw chunk text.
-        n_questions: Số câu hỏi cần generate.
+        n_questions: Number of questions to generate.
 
     Returns:
         List of question strings.
     """
-    # TODO: Implement hypothesis question generation
-    # 1. from openai import OpenAI
-    #    client = OpenAI()
-    # 2. resp = client.chat.completions.create(
-    #        model="gpt-4o-mini",
-    #        messages=[
-    #            {"role": "system", "content": f"Dựa trên đoạn văn, tạo {n_questions} câu hỏi mà đoạn văn có thể trả lời. Trả về mỗi câu hỏi trên 1 dòng."},
-    #            {"role": "user", "content": text},
-    #        ],
-    #        max_tokens=200,
-    #    )
-    # 3. questions = resp.choices[0].message.content.strip().split("\n")
-    # 4. return [q.strip().lstrip("0123456789.-) ") for q in questions if q.strip()]
-    #
-    # Tại sao: User hỏi "nghỉ phép bao nhiêu ngày?" nhưng doc viết
-    # "12 ngày làm việc mỗi năm" → vocabulary gap. HyQA bridge gap này
-    # bằng cách index câu hỏi "Nhân viên được nghỉ bao nhiêu ngày?" cùng chunk.
+    client = _get_openai_client()
+    if client:
+        try:
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system",
+                     "content": f"Dựa trên đoạn văn, tạo {n_questions} câu hỏi mà đoạn văn có thể trả lời. Trả về mỗi câu hỏi trên 1 dòng."},
+                    {"role": "user", "content": text},
+                ],
+                max_tokens=200,
+                temperature=0,
+            )
+            questions = resp.choices[0].message.content.strip().split("\n")
+            return [q.strip().lstrip("0123456789.-) ") for q in questions if q.strip()]
+        except Exception:
+            pass
+
     return []
 
 
@@ -98,33 +107,36 @@ def generate_hypothesis_questions(text: str, n_questions: int = 3) -> list[str]:
 
 def contextual_prepend(text: str, document_title: str = "") -> str:
     """
-    Prepend context giải thích chunk nằm ở đâu trong document.
-    Anthropic benchmark: giảm 49% retrieval failure (alone).
+    Prepend context explaining where the chunk sits in the document.
+    Anthropic benchmark: reduces retrieval failure by 49%.
 
     Args:
         text: Raw chunk text.
-        document_title: Tên document gốc.
+        document_title: Source document name.
 
     Returns:
-        Text với context prepended.
+        Text with context prepended.
     """
-    # TODO: Implement contextual prepend
-    # 1. from openai import OpenAI
-    #    client = OpenAI()
-    # 2. resp = client.chat.completions.create(
-    #        model="gpt-4o-mini",
-    #        messages=[
-    #            {"role": "system", "content": "Viết 1 câu ngắn mô tả đoạn văn này nằm ở đâu trong tài liệu và nói về chủ đề gì. Chỉ trả về 1 câu."},
-    #            {"role": "user", "content": f"Tài liệu: {document_title}\n\nĐoạn văn:\n{text}"},
-    #        ],
-    #        max_tokens=80,
-    #    )
-    # 3. context = resp.choices[0].message.content.strip()
-    # 4. return f"{context}\n\n{text}"
-    #
-    # Ví dụ output:
-    #   "Trích từ Chương 3 - Chính sách nghỉ phép, Sổ tay VinUni 2024.
-    #    Nhân viên chính thức được nghỉ phép năm 12 ngày..."
+    client = _get_openai_client()
+    if client:
+        try:
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system",
+                     "content": "Viết 1 câu ngắn mô tả đoạn văn này nằm ở đâu trong tài liệu và nói về chủ đề gì. Chỉ trả về 1 câu."},
+                    {"role": "user", "content": f"Tài liệu: {document_title}\n\nĐoạn văn:\n{text}"},
+                ],
+                max_tokens=80,
+                temperature=0,
+            )
+            context = resp.choices[0].message.content.strip()
+            return f"{context}\n\n{text}"
+        except Exception:
+            pass
+
+    if document_title:
+        return f"Trích từ tài liệu: {document_title}\n\n{text}"
     return text
 
 
@@ -133,7 +145,7 @@ def contextual_prepend(text: str, document_title: str = "") -> str:
 
 def extract_metadata(text: str) -> dict:
     """
-    LLM extract metadata tự động: topic, entities, date_range, category.
+    LLM extracts metadata: topic, entities, category, language.
 
     Args:
         text: Raw chunk text.
@@ -141,23 +153,27 @@ def extract_metadata(text: str) -> dict:
     Returns:
         Dict with extracted metadata fields.
     """
-    # TODO: Implement auto metadata extraction
-    # 1. from openai import OpenAI
-    #    import json
-    #    client = OpenAI()
-    # 2. resp = client.chat.completions.create(
-    #        model="gpt-4o-mini",
-    #        messages=[
-    #            {"role": "system", "content": 'Trích xuất metadata từ đoạn văn. Trả về JSON: {"topic": "...", "entities": ["..."], "category": "policy|hr|it|finance", "language": "vi|en"}'},
-    #            {"role": "user", "content": text},
-    #        ],
-    #        max_tokens=150,
-    #    )
-    # 3. return json.loads(resp.choices[0].message.content)
-    #
-    # Metadata này gắn vào chunk → enable rich filtering khi search
-    # VD: filter category="policy" + topic="nghỉ phép" → precision tăng
-    return {}
+    client = _get_openai_client()
+    if client:
+        try:
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system",
+                     "content": 'Trích xuất metadata từ đoạn văn. Trả về JSON: {"topic": "...", "entities": ["..."], "category": "policy|hr|it|finance", "language": "vi|en"}'},
+                    {"role": "user", "content": text},
+                ],
+                max_tokens=150,
+                temperature=0,
+            )
+            content = resp.choices[0].message.content.strip()
+            if content.startswith("```"):
+                content = content.split("\n", 1)[-1].rsplit("```", 1)[0]
+            return json_mod.loads(content)
+        except Exception:
+            pass
+
+    return {"topic": "unknown", "entities": [], "category": "general", "language": "vi"}
 
 
 # ─── Full Enrichment Pipeline ────────────────────────────
@@ -168,12 +184,11 @@ def enrich_chunks(
     methods: list[str] | None = None,
 ) -> list[EnrichedChunk]:
     """
-    Chạy enrichment pipeline trên danh sách chunks.
+    Run enrichment pipeline on a list of chunks.
 
     Args:
         chunks: List of {"text": str, "metadata": dict}
         methods: List of methods to apply. Default: ["contextual", "hyqa", "metadata"]
-                 Options: "summary", "hyqa", "contextual", "metadata", "full"
 
     Returns:
         List of EnrichedChunk objects.
@@ -181,26 +196,40 @@ def enrich_chunks(
     if methods is None:
         methods = ["contextual", "hyqa", "metadata"]
 
-    enriched = []
+    enriched: list[EnrichedChunk] = []
 
-    # TODO: Implement enrichment pipeline
-    # For each chunk:
-    #   1. summary = summarize_chunk(chunk["text"]) if "summary" in methods or "full" in methods
-    #   2. questions = generate_hypothesis_questions(chunk["text"]) if "hyqa" in methods or "full" in methods
-    #   3. enriched_text = contextual_prepend(chunk["text"], chunk["metadata"].get("source", ""))
-    #      if "contextual" in methods or "full" in methods
-    #   4. auto_meta = extract_metadata(chunk["text"]) if "metadata" in methods or "full" in methods
-    #   5. Create EnrichedChunk(
-    #          original_text=chunk["text"],
-    #          enriched_text=enriched_text or chunk["text"],
-    #          summary=summary or "",
-    #          hypothesis_questions=questions or [],
-    #          auto_metadata={**chunk["metadata"], **auto_meta},
-    #          method="+".join(methods),
-    #      )
-    #
-    # Lưu ý: Enrichment = one-time cost (offline). Dùng model rẻ (gpt-4o-mini).
-    # ROI cao vì cải thiện MỌI query sau đó.
+    for chunk in chunks:
+        text = chunk["text"]
+        meta = chunk.get("metadata", {})
+
+        summary = ""
+        questions: list[str] = []
+        enriched_text = text
+        auto_meta: dict = {}
+
+        if "summary" in methods or "full" in methods:
+            summary = summarize_chunk(text)
+
+        if "hyqa" in methods or "full" in methods:
+            questions = generate_hypothesis_questions(text)
+
+        if "contextual" in methods or "full" in methods:
+            enriched_text = contextual_prepend(text, meta.get("source", ""))
+
+        if "metadata" in methods or "full" in methods:
+            auto_meta = extract_metadata(text)
+
+        if questions:
+            enriched_text = enriched_text + "\n\nCâu hỏi liên quan: " + " | ".join(questions)
+
+        enriched.append(EnrichedChunk(
+            original_text=text,
+            enriched_text=enriched_text,
+            summary=summary,
+            hypothesis_questions=questions,
+            auto_metadata={**meta, **auto_meta},
+            method="+".join(methods),
+        ))
 
     return enriched
 

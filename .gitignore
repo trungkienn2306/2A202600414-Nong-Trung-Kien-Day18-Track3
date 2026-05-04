@@ -1,8 +1,42 @@
+# Secrets & local env
 .env
-.DS_Store
+.env.*
+
+# Python
 __pycache__/
-*.pyc
-.pytest_cache/
-qdrant_data/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
 *.egg-info/
-reports/*.json
+.eggs/
+dist/
+build/
+*.egg
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Project runtime / local data (không nộp)
+qdrant_data/
+*.log
+*.bak
+
+# Artefact chạy thử cục bộ (không cần trong repo)
+run_output.txt
+quick_test_out.txt
+
+# Giữ reports/*.json để git add / push khi nộp bài (ragas_report.json, naive_baseline_report.json, latency_breakdown.json, …)
